@@ -133,6 +133,7 @@
   let reinitTimer = null;
   // Data-driven popup state (null = classic donation modal, unchanged).
   let modalCfg = null, modalKey = null, itemQty = {}, currentClientSecret = null;
+  let itemPaymentRequested = false, elementsGeneration = 0;
 
   function calculateWithFees(intendedCents) {
     return Math.ceil((intendedCents + 30) / (1 - 0.029));
@@ -337,7 +338,7 @@
             <div id="dm-participants" class="dm-participants" aria-label="Participant names"></div>
           </div>
         </div>
-        <div class="dm-section">
+        <div class="dm-section" id="dm-payment-section" style="display:none">
           <span class="dm-label">Payment details</span>
           <div class="dm-stripe-wrap">
             <div id="dm-skeleton" class="dm-skeleton"></div>
@@ -362,12 +363,17 @@
     const h = document.getElementById('dm-hands'); const n = handsCount();
     if (h) h.textContent = n ? `${n} selected entr${n === 1 ? 'y' : 'ies'}` : 'Choose at least one entry';
     participantInputs();
+    if (modalCfg && !itemPaymentRequested) {
+      const btn = document.getElementById('dm-submit');
+      if (btn) btn.disabled = getSelectedAmountCents() < 100;
+    }
     updateFeeDisplay();
   }
   function bindItems() {
     document.querySelectorAll('.dm-step').forEach(b => b.addEventListener('click', () => {
       const it = modalCfg.items.find(i => i.key === b.dataset.key); if (!it) return;
       itemQty[it.key] = Math.max(it.min || 0, Math.min(it.max, (itemQty[it.key] || 0) + Number(b.dataset.step)));
+      if (itemPaymentRequested) itemPaymentRequested = false;
       refreshItems(); scheduleReinitElements();
     }));
     refreshItems();
@@ -506,9 +512,23 @@
   }
 
   async function initElements() {
+    const generation = ++elementsGeneration;
     try {
+      // Selecting ticket quantities is not a checkout attempt.
+      if (modalCfg && !itemPaymentRequested) {
+        const panel = document.getElementById('dm-payment-section');
+        if (panel) panel.style.display = 'none';
+        const button = document.getElementById('dm-submit');
+        if (button) {
+          button.disabled = getSelectedAmountCents() < 100;
+          button.textContent = 'Continue to secure payment · ' + moneyExact(chargeAmountCents());
+        }
+        return;
+      }
       await fetchStripeConfig();
+      if (generation !== elementsGeneration || !document.getElementById('dm-overlay')) return;
       const Stripe = await loadStripe();
+      if (generation !== elementsGeneration || !document.getElementById('dm-overlay')) return;
       if (!stripeInst) stripeInst = Stripe(stripePk);
       if (modalCfg && getSelectedAmountCents() < 100) {
         const sk0 = document.getElementById('dm-skeleton'), mt0 = document.getElementById('dm-mount'), b0 = document.getElementById('dm-submit');
@@ -537,6 +557,7 @@
         body: JSON.stringify(payload),
       });
       const data = await res.json();
+      if (generation !== elementsGeneration || !document.getElementById('dm-overlay')) return;
       if (!data.client_secret) throw new Error(data.error || 'Could not initialize payment.');
       currentClientSecret = data.client_secret;
       elements = stripeInst.elements({ clientSecret: data.client_secret, appearance: APPEARANCE });
@@ -544,6 +565,7 @@
       const skeleton = document.getElementById('dm-skeleton');
       const mount = document.getElementById('dm-mount');
       pe.on('ready', () => {
+        if (generation !== elementsGeneration || !document.getElementById('dm-overlay')) return;
         if (skeleton) skeleton.style.display = 'none';
         if (mount) mount.style.display = 'block';
         const btn = document.getElementById('dm-submit');
@@ -551,6 +573,7 @@
       });
       pe.mount('#dm-mount');
     } catch (err) {
+      if (generation !== elementsGeneration || !document.getElementById('dm-overlay')) return;
       const sk = document.getElementById('dm-skeleton');
       const msg = err.message || 'Could not load payment form.';
       if (sk) { sk.style.animation = 'none'; sk.style.background = 'rgba(248,113,113,.07)'; sk.innerHTML = `<div style="padding:16px;color:#fca5a5;font-size:.82rem;text-align:center;line-height:1.5">${msg}<br><a href="/donate" style="color:#a78bfa;text-decoration:underline">Try the donate page</a></div>`; }
@@ -558,6 +581,21 @@
   }
 
   async function submit() {
+    if (modalCfg && !itemPaymentRequested) {
+      if (getSelectedAmountCents() < 100) { setErr('Select at least one entry.'); return; }
+      if (!getDonorEmail()) { setErr('Enter an email for your receipt.'); return; }
+      const missing = missingRequiredField();
+      if (missing) { setErr(missing + ' is required.'); return; }
+      setErr('');
+      clearTimeout(reinitTimer);
+      itemPaymentRequested = true;
+      const panel = document.getElementById('dm-payment-section');
+      if (panel) panel.style.display = '';
+      const button = document.getElementById('dm-submit');
+      if (button) { button.disabled = true; button.textContent = 'Preparing secure payment…'; }
+      initElements();
+      return;
+    }
     if (isSubmitting || !elements || !stripeInst) return;
     const amt = getAmount();
     if (!amt || amt < 1) { setErr('Please select or enter an amount.'); return; }
@@ -650,7 +688,9 @@
     const totalCents = coverFees ? calculateWithFees(intendedCents) : intendedCents;
     if (feeLabel) feeLabel.textContent = `Cover processing fees (+${moneyExact(feeCents)})`;
     if (btn && !btn.disabled && !isSubmitting) {
-      btn.textContent = modalCfg ? String(modalCfg.submit_label || 'Pay {total}').replace('{total}', moneyExact(totalCents)) : `Donate ${moneyExact(totalCents)}`;
+      btn.textContent = modalCfg ? (itemPaymentRequested
+        ? String(modalCfg.submit_label || 'Pay {total}').replace('{total}', moneyExact(totalCents))
+        : 'Continue to secure payment · ' + moneyExact(totalCents)) : `Donate ${moneyExact(totalCents)}`;
     }
   }
 
@@ -681,7 +721,9 @@
   }
 
   function reinitElements() {
+    elementsGeneration++;
     elements = null;
+    currentClientSecret = null;
     const sk = document.getElementById('dm-skeleton'); const mt = document.getElementById('dm-mount');
     if (sk) { sk.style.display = 'block'; sk.style.animation = ''; sk.style.background = ''; sk.innerHTML = ''; }
     if (mt) { mt.style.display = 'none'; mt.innerHTML = ''; }
@@ -742,6 +784,7 @@
       await Promise.all([configLoad, modalSettingsPromise]);
       tiers = loaded;
       applyModalConfig(await modalPromise, wantedTicket);
+      itemPaymentRequested = false;
       if (!document.getElementById('dm-overlay')) return;
       const style = modalSettings.theme || {};
       modal.style.setProperty('--dm-accent', /^#[0-9a-f]{6}$/i.test(style.accent || '') ? style.accent : '#7c3aed');
@@ -763,6 +806,8 @@
   }
 
   function close() {
+    elementsGeneration++;
+    clearTimeout(reinitTimer);
     const el = document.getElementById('dm-overlay'); if (el) el.remove();
     if (modalKeyHandler) { document.removeEventListener('keydown', modalKeyHandler); modalKeyHandler = null; }
     if (previousBodyOverflow !== null) { document.body.style.overflow = previousBodyOverflow; previousBodyOverflow = null; }
@@ -770,6 +815,7 @@
     presetCampaignId = null; presetAmount = null; presetEntryId = null;
     presetDonorEmail = null; presetDonorNote = null;
     modalCfg = null; modalKey = null; itemQty = {}; currentClientSecret = null;
+    itemPaymentRequested = false;
   }
 
   function bindEvents() {
@@ -800,6 +846,7 @@
     });
     document.getElementById('dm-cover-fees')?.addEventListener('change', function () {
       coverFees = this.checked;
+      if (modalCfg) itemPaymentRequested = false;
       updateFeeDisplay();
       reinitElements();
     });
