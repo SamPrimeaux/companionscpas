@@ -208,6 +208,23 @@
     #dm-modal.is-items .dm-footer{padding:8px 25px 24px}
     #dm-modal.is-items .dm-section{border-radius:14px;border:1px solid #e5e3e0;background:rgba(255,255,255,.5);padding:16px;margin-bottom:12px}
     #dm-modal.is-items .dm-title{font-size:clamp(1.5rem,4.5vw,2rem)}
+    #dm-modal.is-items .dm-item-price{color:var(--dm-accent,#7c3aed)}
+    #dm-modal.is-items .dm-step{color:var(--dm-accent,#7c3aed);border-color:var(--dm-accent,#7c3aed)}
+    #dm-modal.is-items.dm-compact .dm-item{min-height:58px;padding:9px 12px}
+    #dm-modal.is-items.dm-compact .dm-header{padding:16px 20px 8px}
+    #dm-modal.is-items.dm-compact .dm-body{padding:12px 20px 0}
+    #dm-modal.is-items.dm-compact .dm-section{padding:10px;margin-bottom:8px}
+    #dm-modal.is-items.dm-dark{background:#101827;color:#f1f5fb;border-color:#31415b}
+    #dm-modal.is-items.dm-dark .dm-title,
+    #dm-modal.is-items.dm-dark .dm-item-label{color:#f6f8ff}
+    #dm-modal.is-items.dm-dark .dm-sub,
+    #dm-modal.is-items.dm-dark .dm-label,
+    #dm-modal.is-items.dm-dark .dm-secure,
+    #dm-modal.is-items.dm-dark .dm-item-note{color:#bac6db}
+    #dm-modal.is-items.dm-dark .dm-section{background:#1a2638;border-color:#34445b}
+    #dm-modal.is-items.dm-dark .dm-item{background:#233047;border-color:#3c4c63}
+    #dm-modal.is-items.dm-dark .dm-step{background:#18243b}
+    #dm-modal.is-items.dm-dark .dm-qty{color:#fff}
     @media(max-width:460px){#dm-modal.is-items{width:100%;border-radius:18px 18px 0 0;max-height:94dvh}#dm-modal.is-items .dm-header{padding:20px 18px 0}#dm-modal.is-items .dm-body{padding:14px 15px 0}#dm-modal.is-items .dm-footer{padding:8px 18px 20px}}
     @media(prefers-reduced-motion:reduce){#dm-overlay,#dm-modal{animation:none}}`;
   function escHtml(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -786,9 +803,12 @@
       applyModalConfig(await modalPromise, wantedTicket);
       itemPaymentRequested = false;
       if (!document.getElementById('dm-overlay')) return;
-      const style = modalSettings.theme || {};
+      // A published checkout's appearance is scoped to its own D1 configuration.
+      // Ordinary donation modals continue using the existing global theme.
+      const style = modalCfg ? (modalCfg.appearance || {}) : (modalSettings.theme || {});
       modal.style.setProperty('--dm-accent', /^#[0-9a-f]{6}$/i.test(style.accent || '') ? style.accent : '#7c3aed');
       modal.style.borderRadius = (Math.min(24, Math.max(6, Number(style.radius) || 14))) + 'px';
+      modal.classList.toggle('dm-dark', !!modalCfg && style.surface === 'dark');
       modal.classList.toggle('dm-compact', style.compact === true);
       modal.classList.toggle('dm-no-monthly', modalSettings.allow_monthly === false);
       modal.classList.toggle('is-items', !!modalCfg);

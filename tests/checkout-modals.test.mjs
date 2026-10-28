@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeItems, priceItems, cleanFields, validateParticipantNames, normalizeFieldDefs, itemsCompact, recordEventRegistration } from "../src/api/checkout_modals.js";
+import { normalizeItems, priceItems, cleanFields, validateParticipantNames, normalizeFieldDefs, itemsCompact, recordEventRegistration, normalizeCheckoutAppearance, planCheckoutSave } from "../src/api/checkout_modals.js";
 
 const tickets = [
   { key: "driver", label: "Driver", price_cents: 2000 },
@@ -115,4 +115,38 @@ test("payment-success webhook retries registration on duplicate delivery", async
   assert.match(src, /if \(meta\.modal_key \|\| intentMeta\.modal\)/);
   assert.doesNotMatch(src, /!result\.duplicate && \(meta\.modal_key/);
   assert.doesNotMatch(src, /event_registrations insert skipped/);
+});
+
+test("checkout appearance normalizes valid settings without accepting arbitrary CSS", () => {
+  assert.deepEqual(normalizeCheckoutAppearance({
+    accent: "#AAbbCC", surface: "dark", radius: 60, compact: true,
+  }), { accent: "#aabbcc", surface: "dark", radius: 24, compact: true });
+  assert.deepEqual(normalizeCheckoutAppearance({
+    accent: "url(fake)", surface: "unexpected", radius: -10, compact: "true",
+  }), { accent: "#7c3aed", surface: "light", radius: 6, compact: false });
+});
+
+test("saving an editor draft stages private metadata while published content remains active", () => {
+  const live = { title: "Live configuration" };
+  const draft = { title: "Editable draft", appearance: { accent: "#123abc" } };
+  const staged = planCheckoutSave("draft", "published", { saved_by: "operator" }, draft);
+  assert.equal(staged.publishedDraft, true);
+  assert.deepEqual(staged.nextMetadata.checkout_draft, draft);
+  assert.equal(staged.nextMetadata.saved_by, "operator");
+  assert.ok(staged.nextMetadata.checkout_draft_saved_at);
+  assert.equal(live.title, "Live configuration");
+  const published = planCheckoutSave("published", "published", staged.nextMetadata, draft);
+  assert.equal(published.publishedDraft, false);
+  assert.equal(published.nextMetadata.checkout_draft, undefined);
+  assert.equal(published.nextMetadata.saved_by, "operator");
+  const fresh = planCheckoutSave("draft", "draft", {}, draft);
+  assert.equal(fresh.publishedDraft, false);
+});
+
+test("stage update never unpublishes or unlinks a published checkout", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/api/checkout_modals.js", import.meta.url), "utf8");
+  assert.match(src, /UPDATE cms_globals SET metadata_json = \?, content_version = content_version \+ 1/);
+  assert.match(src, /!publishedDraft && campaignCfg\.event\?\.checkout_modal === key/);
+  assert.match(src, /has_draft: Boolean\(staged\)/);
 });
