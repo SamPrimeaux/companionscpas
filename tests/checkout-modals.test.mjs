@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeItems, priceItems, cleanFields, validateParticipantNames, normalizeFieldDefs, itemsCompact } from "../src/api/checkout_modals.js";
+import { normalizeItems, priceItems, cleanFields, validateParticipantNames, normalizeFieldDefs, itemsCompact, recordEventRegistration } from "../src/api/checkout_modals.js";
 
 const tickets = [
   { key: "driver", label: "Driver", price_cents: 2000 },
@@ -77,4 +77,42 @@ test("default Freedom Ride popup seed excludes chance-based add-ons and duplicat
   assert.match(seed, /participant_items/);
   assert.match(seed, /"driver","passenger"/);
   assert.doesNotMatch(seed, /\"key\":\"name\"/);
+});
+
+test("event registration can be retried after a D1 failure without duplicating its PaymentIntent", async () => {
+  let failOnce = true;
+  const registrations = new Map();
+  const env = { DB: { prepare(sql) {
+    assert.match(sql, /INSERT OR IGNORE INTO event_registrations/);
+    return { bind(...values) { return { async run() {
+      if (failOnce) { failOnce = false; throw Error("transient D1 error"); }
+      if (!registrations.has(values[4])) registrations.set(values[4], values);
+      return { success: true };
+    }}; }};
+  }}};
+  const payload = {
+    paymentIntentId: "pi_test_retry",
+    intentRecord: { id: "intent_test", campaign_id: "campaign_test", metadata_json: JSON.stringify({
+      modal: { key: "freedom_ride_checkout", lines: [{ key: "driver", qty: 1, price_cents: 2000 }], hands: 1,
+        fields: { participant_names: [{ key: "driver", index: 1, name: "Test Guest" }], phone: "555-0100" } },
+    }) },
+    donationId: "donation_test", donorEmail: "test@example.com", donorName: "Test Guest", totalCents: 2000,
+  };
+  await assert.rejects(recordEventRegistration(env, payload), /transient D1 error/);
+  assert.equal(registrations.size, 0);
+  await recordEventRegistration(env, payload);
+  await recordEventRegistration(env, payload);
+  assert.equal(registrations.size, 1);
+  const row = registrations.get("pi_test_retry");
+  assert.equal(row[3], "freedom_ride_checkout");
+  assert.equal(row[12], 2000);
+  assert.equal(JSON.parse(row[13]).participant_names[0].name, "Test Guest");
+});
+
+test("payment-success webhook retries registration on duplicate delivery", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/api/payments_email.js", import.meta.url), "utf8");
+  assert.match(src, /if \(meta\.modal_key \|\| intentMeta\.modal\)/);
+  assert.doesNotMatch(src, /!result\.duplicate && \(meta\.modal_key/);
+  assert.doesNotMatch(src, /event_registrations insert skipped/);
 });
