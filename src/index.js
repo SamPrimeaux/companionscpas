@@ -441,7 +441,27 @@ export default {
           ["localhost", "127.0.0.1"].includes(url.hostname)) {
         return asset(env, request, url.pathname);
       }
-      // Serve dashboard shell — lives at dashboard/index.html in R2
+      // LOCALHOST ONLY: add the actual packaged SDK nav/workbench frontend
+      // to Companions' existing dashboard. Production remains exactly V1.
+      if ((url.hostname === "127.0.0.1" || url.hostname === "localhost") &&
+          url.port === "4473") {
+        const shell = await asset(env, request, "/dashboard/index.html");
+        if (!shell.ok) return shell;
+        const html = (await shell.text()).replace("</head>", [
+          '<link rel="stylesheet" href="/dashboard/sdk/shell.css">',
+          '<link rel="stylesheet" href="/dashboard/sdk/dashboard-nav-sdk.css">',
+          '<link rel="stylesheet" href="/dashboard/sdk/dashboard-mini-sdk.css">',
+          '<link rel="stylesheet" href="/dashboard/sdk/dashboard-host.css">',
+          '<script src="/dashboard/sdk/dashboard-shell-sdk.js"></script>',
+          '</head>'
+        ].join("\n"));
+        return new Response(html, {
+          status: shell.status,
+          headers: { "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store" }
+        });
+      }
+      // Production and rollback: original dashboard shell stays unchanged.
       return asset(env, request, "/dashboard/index.html");
     }
 
